@@ -1374,6 +1374,54 @@ def save_settings(linear, angular_rad, slicer_path, ignore_transform):
     with open(INI_FILE, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
 
+# Réglages propres à chaque projet (précision, tolérance angulaire) : un
+# fichier ini à côté du projet FreeCAD, du même nom (pièce.FCStd → pièce.ini).
+# Le fichier ini général garde les derniers réglages, utilisés pour un projet
+# qui n'en a pas encore.
+PROJECT_INI_SECTION = "Settings"
+
+
+def project_ini_path(project_file):
+    return os.path.splitext(os.path.abspath(project_file))[0] + ".ini"
+
+
+def load_project_settings(project_file):
+    """{"linear_deflection", "angular_deflection" (radians)} du projet, ou {}."""
+    if not project_file:
+        return {}
+    path = project_ini_path(project_file)
+    if not os.path.exists(path):
+        return {}
+    try:
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(path, encoding="utf-8")
+        if PROJECT_INI_SECTION not in config:
+            return {}
+        s = config[PROJECT_INI_SECTION]
+        return {"linear_deflection": float(s["linear_deflection"]),
+                "angular_deflection": math.radians(float(s["angular_deflection_deg"]))}
+    except Exception as e:
+        print("⚠️ Erreur lecture ini du projet:", e)
+        return {}
+
+
+def save_project_settings(project_file, linear, angular_rad):
+    if not project_file:
+        return
+    path = project_ini_path(project_file)
+    config = configparser.ConfigParser(interpolation=None)
+    config.optionxform = str
+    if os.path.exists(path):
+        config.read(path, encoding="utf-8")
+    section = PROJECT_INI_SECTION
+    if section not in config:
+        config[section] = {}
+    config[section]["linear_deflection"] = f"{linear}"
+    config[section]["angular_deflection_deg"] = f"{math.degrees(angular_rad):.2f}"
+    with open(path, "w", encoding="utf-8") as f:
+        config.write(f)
+
+
 MAX_RECENT_BASE3MF = 8
 
 
@@ -2235,7 +2283,7 @@ def ask_user_options(current_slicer, current_linear, current_angular, ignore_tra
     else:
         return (None, None, None, None, None, None, None, [])
 
-def get_user_options(cfg, fc_3mf, names=(), selection=()):
+def get_user_options(cfg, fc_3mf, names=(), selection=(), project_file=None):
     """
     Affiche la boîte de dialogue utilisateur :
     - paramètres FreeCAD
@@ -2257,6 +2305,10 @@ def get_user_options(cfg, fc_3mf, names=(), selection=()):
     linear_pref = cfg.get("linear_deflection", DEFAULT_LINEAR_DEFLECTION)
     angular_pref = cfg.get("angular_deflection", DEFAULT_ANGULAR_DEFLECTION)
     ignore_transform_pref = cfg.get("ignore_transform", True)
+    # Précision et tolérance angulaire du projet, s'il en a déjà
+    project = load_project_settings(project_file)
+    linear_pref = project.get("linear_deflection", linear_pref)
+    angular_pref = project.get("angular_deflection", angular_pref)
 
     while True:
         # Appel de la boîte de dialogue utilisateur
@@ -2290,6 +2342,10 @@ def get_user_options(cfg, fc_3mf, names=(), selection=()):
         ignore_transform = ignore_transform
 
     )
+    try:
+        save_project_settings(project_file, linear_value, angular_value)
+    except Exception as e:
+        print("⚠️ Erreur écriture ini du projet:", e)
 
     # Base prise hors du dossier du projet : mémorisée pour la liste
     if base3mf_path and os.path.exists(base3mf_path) and (
@@ -4565,7 +4621,7 @@ def export_replace_geometry():
     # ------------------------------------------------------------
     # 2) Préférences utilisateur
     # ------------------------------------------------------------
-    opts = get_user_options(cfg, fc_3mf, names, selection)
+    opts = get_user_options(cfg, fc_3mf, names, selection, project_path(doc))
     if opts is None:
         return
 
