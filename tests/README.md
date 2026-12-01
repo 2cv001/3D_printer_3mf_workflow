@@ -30,7 +30,8 @@ computer (QIDIStudio, Bambu Studio, OrcaSlicer, in command line).
 | `test_slicers_cli.py` | Multi-object scenarios (add, remove, rename, App::Part, shared meshes) re-read by the slicers in command line |
 | `test_heavy_flow.py` | Warning before a very long meshing, "Back to options", texts in three languages |
 | `test_estimate.py` | Estimated triangles and time compared with measured values (`fixtures/mesh_scaling_ref.txt`) |
-| `test_optimize.py` | Options window (offscreen): live export time, "Optimize fineness", floors, target time saved, time calibration |
+| `test_background.py` | Meshing in a thread: FreeCAD stays responsive, Abort button, aborted trials, estimate within 5 s, aborted export back to the options |
+| `test_optimize.py` | Options window (offscreen): live export time, "Optimize fineness", floors, target time saved, real export time vs estimate |
 | `test_thumbs.py` | Thumbnails of the 3MF files in the base list |
 | `test_preview.py` | Preview of the selected objects (images in `tests/out/`) |
 | `test_colors.py` | Colors of the preview (appearance per object or per face, PartDesign Body) |

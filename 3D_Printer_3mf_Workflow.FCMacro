@@ -2734,11 +2734,9 @@ OPTIMIZE_MIN_ANGULAR = math.radians(2.0)
 OPTIMIZE_MAX_LINEAR = 10.0                    # limites des champs de la fenêtre
 OPTIMIZE_MAX_ANGULAR = math.radians(90.0)
 DEFAULT_TARGET_EXPORT_SECONDS = 20
-# Recalage du temps estimé selon la machine
-MESH_TIME_FACTOR_MIN, MESH_TIME_FACTOR_MAX = 0.2, 20.0
-MESH_TIME_MIN_SECONDS = 2.0
-# Nouvelle clé quand la loi de base change : l'ancien recalage ne vaut plus
-MESH_TIME_FACTOR_KEY = "mesh_time_factor_v3"
+# Pas de recalage appris après l'export : les essais mesurent déjà la vitesse
+# de chaque objet sur cette machine ; un écart (objet qui ralentit au-delà
+# des essais) ne vaut que pour cet objet et fausserait les suivants
 
 
 # Calculs longs dans un fil à part : FreeCAD reste vivant (fenêtres
@@ -2990,9 +2988,8 @@ class MeshCostModel:
     mesurée pendant ses essais.
     """
 
-    def __init__(self, laws, time_factor=1.0, reference=(1.0, 1.0)):
+    def __init__(self, laws, reference=(1.0, 1.0)):
         self.laws = laws                  # [(loi précision, loi angle, loi ensemble, lenteur)] par objet
-        self.time_factor = time_factor    # recalage propre à la machine (fichier ini)
         self.reference = reference        # réglages de la loi « ensemble » (facteur 1)
 
     def object_triangles(self, linear_deflection, angular_deflection):
@@ -3010,22 +3007,15 @@ class MeshCostModel:
     def triangles(self, linear_deflection, angular_deflection):
         return sum(self.object_triangles(linear_deflection, angular_deflection))
 
-    def base_seconds(self, counts):
-        """Durée avant recalage pour ces nombres de triangles (un par objet)."""
+    def seconds(self, counts):
+        """Durée du maillage pour ces nombres de triangles (un par objet)."""
         return MESH_FIXED_SECONDS + sum(law[3] * _variable_seconds(n)
                                         for law, n in zip(self.laws, counts))
-
-    def real_base_seconds(self, linear_deflection, angular_deflection, n_real):
-        """Durée avant recalage d'un vrai maillage de `n_real` triangles en tout
-        (répartis entre les objets comme l'estimation)."""
-        counts = self.object_triangles(linear_deflection, angular_deflection)
-        ratio = n_real / max(sum(counts), 1)
-        return self.base_seconds([n * ratio for n in counts])
 
     def estimate(self, linear_deflection, angular_deflection):
         """(triangles, secondes) pour ces réglages (angle en radians)."""
         counts = self.object_triangles(linear_deflection, angular_deflection)
-        return int(sum(counts)), self.base_seconds(counts) * self.time_factor
+        return int(sum(counts)), self.seconds(counts)
 
     def optimize(self, target_seconds, linear_deflection, angular_deflection,
                  min_linear=None, min_angular=None):
@@ -3141,44 +3131,7 @@ def build_mesh_cost_model(selection, linear_deflection, angular_deflection):
     except Exception as e:
         if DEBUG: print("⚠️ Estimation du maillage impossible :", e)
         return None
-    return MeshCostModel(laws, get_mesh_time_factor(), (d, a))
-
-
-def get_mesh_time_factor():
-    """Recalage du temps estimé, appris sur cette machine (fichier ini)."""
-    try:
-        config = configparser.ConfigParser(interpolation=None)
-        config.read(INI_FILE, encoding="utf-8")
-        value = float(config["Settings"].get(MESH_TIME_FACTOR_KEY, "1"))
-        return min(max(value, MESH_TIME_FACTOR_MIN), MESH_TIME_FACTOR_MAX)
-    except Exception:
-        return 1.0
-
-
-def update_mesh_time_factor(model, linear_deflection, angular_deflection, n_triangles, real_seconds):
-    """
-    Après un vrai maillage de `n_triangles` avec ces réglages : rapproche le
-    recalage du rapport temps réel / temps de base (moyenne géométrique avec
-    l'ancien, pour lisser), et l'enregistre. Le nombre réel de triangles est
-    utilisé : le recalage ne corrige que l'écart entre les essais et l'export
-    réel, pas une erreur sur le nombre de triangles. Ignoré pour les
-    maillages trop courts.
-    """
-    if model is None:
-        return
-    base = model.real_base_seconds(linear_deflection, angular_deflection, n_triangles)
-    if base < MESH_TIME_MIN_SECONDS or real_seconds <= 0:
-        return
-    ratio = real_seconds / base
-    factor = math.sqrt(model.time_factor * ratio)
-    factor = min(max(factor, MESH_TIME_FACTOR_MIN), MESH_TIME_FACTOR_MAX)
-    try:
-        set_ini_setting(MESH_TIME_FACTOR_KEY, f"{factor:.3f}")
-    except Exception:
-        pass
-    if DEBUG:
-        print(f"Recalage du temps : réel {real_seconds:.1f} s, estimé {base:.1f} s "
-              f"→ facteur {factor:.2f}")
+    return MeshCostModel(laws, (d, a))
 
 
 def get_target_export_seconds():
@@ -5074,9 +5027,9 @@ def export_replace_geometry():
             except Exception as e:
                 if DEBUG: print("Erreur en rendant le 3MF remplacé par la base :", e)
         return "restart"
-    update_mesh_time_factor(cost_model, linear_value, angular_value,
-                            sum(len(p.triangles) for p in parts),
-                            time.perf_counter() - t_mesh)
+    if DEBUG:
+        print(f"Maillage : {sum(len(p.triangles) for p in parts)} triangles en "
+              f"{time.perf_counter() - t_mesh:.1f} s (estimé {est_triangles}, {est_seconds:.1f} s)")
 
     # ------------------------------------------------------------
     # 8) Injection dans le 3MF du slicer (en mémoire), ou 3MF FreeCAD seul
