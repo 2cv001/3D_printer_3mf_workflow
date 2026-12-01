@@ -128,10 +128,11 @@ expect(t_real < 5 * 3, "le temps réel reste du même ordre que le temps visé")
 
 # ---- Recalage ----
 before = ns["get_mesh_time_factor"]()
-ns["update_mesh_time_factor"](model, lin, ang, t_real)
+ns["update_mesh_time_factor"](model, lin, ang, n_real, t_real)
 after = ns["get_mesh_time_factor"]()
 log(f"recalage : {before:.3f} → {after:.3f}")
-expect("mesh_time_factor" in open(INI, encoding="utf-8").read() or t_est < 2,
+expect(ns["MESH_TIME_FACTOR_KEY"] in open(INI, encoding="utf-8").read()
+       or model.real_base_seconds(lin, ang, n_real) < ns["MESH_TIME_MIN_SECONDS"],
        "facteur de recalage enregistré (si le maillage est assez long)")
 
 log("ÉCHECS :", FAILS if FAILS else "aucun")

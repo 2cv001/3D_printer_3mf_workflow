@@ -42,7 +42,7 @@ __Github__ = "https://github.com/2cv001/3D_printer_3mf_workflow"
 __License__ = "Apache-2.0"
 
 import math, os, zipfile, shutil, subprocess, re, xml.etree.ElementTree as ET
-import configparser, ast, platform, time, shlex, sys
+import configparser, ast, platform, time, shlex, sys, threading
 import FreeCAD, FreeCADGui, Mesh, MeshPart
 from PySide import QtGui, QtCore
 from typing import Dict, Optional
@@ -206,9 +206,15 @@ TRANSLATIONS = {
         "heavy_mesh_title": "Maillage très fin",
         "heavy_mesh_text": "Avec ces réglages de précision, le maillage ferait environ {tri} triangles "
                            "(3MF d'environ {size}) et prendrait environ {time}.\n"
-                           "FreeCAD restera bloqué pendant ce temps.\n\n"
+                           "Vous pourrez l'abandonner en cours de route.\n\n"
                            "Continuer quand même ?",
         "btn_back_options": "Revenir aux options",
+        "progress_title": "Maillage en cours",
+        "progress_mesh": "Maillage de la sélection ({tri} triangles prévus)…",
+        "progress_elapsed": "Temps écoulé : {elapsed} sur environ {total}",
+        "progress_elapsed_over": "Temps écoulé : {elapsed} (plus long que prévu)",
+        "progress_finish": "Fin d'un maillage abandonné (il ne peut pas être interrompu)…",
+        "btn_abandon": "Abandonner",
         "copies_title": "Copies sur le plateau",
         "copies_text": "Ces objets ont été copiés sur le plateau du slicer et leur géométrie a changé :\n\n"
                        "{details}\n\n"
@@ -389,9 +395,15 @@ TRANSLATIONS = {
         "heavy_mesh_title": "Very fine mesh",
         "heavy_mesh_text": "With these precision settings, the mesh would have about {tri} triangles "
                            "(3MF of about {size}) and would take about {time}.\n"
-                           "FreeCAD will be frozen meanwhile.\n\n"
+                           "You will be able to abort it along the way.\n\n"
                            "Continue anyway?",
         "btn_back_options": "Back to options",
+        "progress_title": "Meshing",
+        "progress_mesh": "Meshing the selection ({tri} triangles expected)…",
+        "progress_elapsed": "Elapsed: {elapsed} of about {total}",
+        "progress_elapsed_over": "Elapsed: {elapsed} (longer than expected)",
+        "progress_finish": "Finishing an aborted mesh (it cannot be interrupted)…",
+        "btn_abandon": "Abort",
         "copies_title": "Copies on the plate",
         "copies_text": "These objects were copied on the slicer plate and their geometry has changed:\n\n"
                        "{details}\n\n"
@@ -574,9 +586,15 @@ TRANSLATIONS = {
         "heavy_mesh_title": "Sehr feines Netz",
         "heavy_mesh_text": "Mit diesen Genauigkeitseinstellungen hätte das Netz etwa {tri} Dreiecke "
                            "(3MF von etwa {size}) und würde etwa {time} dauern.\n"
-                           "FreeCAD ist währenddessen blockiert.\n\n"
+                           "Sie können es unterwegs abbrechen.\n\n"
                            "Trotzdem fortfahren?",
         "btn_back_options": "Zurück zu den Optionen",
+        "progress_title": "Vernetzung läuft",
+        "progress_mesh": "Vernetzung der Auswahl ({tri} Dreiecke erwartet)…",
+        "progress_elapsed": "Vergangen: {elapsed} von etwa {total}",
+        "progress_elapsed_over": "Vergangen: {elapsed} (länger als erwartet)",
+        "progress_finish": "Ein abgebrochenes Netz wird fertiggestellt (es lässt sich nicht unterbrechen)…",
+        "btn_abandon": "Abbrechen",
         "copies_title": "Kopien auf der Platte",
         "copies_text": "Diese Objekte wurden auf der Slicer-Platte kopiert und ihre Geometrie hat sich geändert:\n\n"
                        "{details}\n\n"
@@ -2151,7 +2169,7 @@ def ask_user_options(current_slicer, current_linear, current_angular, ignore_tra
 
     def build_estimate():
         # Après l'affichage de la fenêtre : les maillages d'essai prennent
-        # en général moins d'une seconde
+        # quelques secondes au plus (ESTIMATE_MAX_SECONDS)
         QtGui.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             model = build_mesh_cost_model(selection, float(spin_lin.value()),
@@ -2667,15 +2685,47 @@ def global_shape(obj):
 # Au-delà de ces valeurs estimées, la macro demande avant de mailler
 HEAVY_MESH_SECONDS = 30
 HEAVY_MESH_TRIANGLES = 1_000_000
-# Coût d'un triangle (maillage + 3MF) : environ 25 µs pour 30 000 triangles,
-# puis de plus en plus cher quand le maillage grossit (mesuré avec FreeCAD 1.1)
-SECONDS_PER_TRIANGLE = 25e-6
-TRIANGLES_REFERENCE = 30_000
+# Durée du maillage (mesurée avec FreeCAD 1.1 sur une sphère, une seule
+# face : 2 s pour 100 000 triangles, 28 s pour 500 000) : un temps fixe,
+# puis un coût par triangle qui grimpe avec la taille du maillage
+MESH_FIXED_SECONDS = 0.3
+SECONDS_PER_TRIANGLE = 16.5e-6
+TRIANGLES_REFERENCE = 100_000
+TRIANGLES_COST_GROWTH = 0.75
+# Vitesse propre à chaque objet (jusqu'à 4 fois plus rapide ou plus lent
+# que la sphère à nombre de triangles égal, selon ses faces) : rapport
+# mesuré sur son plus long essai, s'il a duré assez pour être fiable
+OBJECT_SPEED_MIN_SECONDS = 0.2
+OBJECT_SPEED_MIN, OBJECT_SPEED_MAX = 0.25, 10.0
 BYTES_PER_TRIANGLE = 80
-# Essais grossiers : réglage demandé multiplié par ces facteurs, du plus
-# grossier au plus fin, tant que l'essai suivant reste léger
-ESTIMATE_FACTORS = (256, 64, 16, 4)
-ESTIMATE_MAX_TRIAL_FACETS = 60_000
+# Essais : réglage de la fenêtre multiplié par ces facteurs, du plus
+# grossier au plus fin, tant que l'essai suivant reste léger (au-delà du
+# réglage de la fenêtre aussi, pour suivre les changements en direct)
+ESTIMATE_FACTORS = (16, 4, 1, 1 / 4, 1 / 16)
+BOTH_FIRST_FACTOR = 64         # premier essai de chaque objet (très grossier : obligatoire)
+ESTIMATE_MAX_TRIAL_FACETS = 100_000  # au-delà, essai trop long (environ 2 s)
+ESTIMATE_MAX_TRIAL_SECONDS = 1.0
+BOTH_TIME_SHARE = 0.6          # part du temps de l'objet pour la loi « ensemble »
+ESTIMATE_MAX_SECONDS = 5.0     # tous les essais, toute la sélection
+ESTIMATE_GRACE_SECONDS = 1.0   # essai plus long que prévu : abandonné à cette marge
+FIRST_TRIAL_MIN_SECONDS = 1.0  # premier essai d'un objet : au moins ce temps
+# Prévision de l'essai suivant, prudente : puissance mesurée × marge, ou 2
+# (l'angle seul fait croître les triangles comme son carré) avant le 2e essai
+TRIAL_FORECAST_MARGIN = 1.5
+TRIAL_FORECAST_FIRST_POWER = 2.0
+# Essai prévu au-delà du plafond : remplacé par un essai intermédiaire
+# prévu à cette part du plafond, s'il affine d'au moins ce facteur
+TRIAL_FILL = 0.7
+TRIAL_MIN_STEP = 1.5
+# Loi mesurée par un seul essai (les suivants auraient été trop lourds) :
+# puissance prudente pour l'extrapolation
+SINGLE_TRIAL_POWER = 2.0
+# À l'export, réglages plus fins ou plus grossiers que ceux des essais
+# d'au moins ce facteur : essais refaits autour des réglages choisis
+ESTIMATE_REBUILD_FACTOR = 2.0
+# Au-delà des essais, la puissance continue de croître (part de la hausse
+# mesurée entre les derniers essais)
+ESTIMATE_CURVATURE = 0.5
 MAX_ANGULAR_DEFLECTION = 1.0   # radians
 # « Optimiser la finesse » : jamais plus fin que ces planchers (en dessous,
 # l'impression ne change plus : buse de 0,4 mm, couches de 0,1 à 0,2 mm)
@@ -2687,6 +2737,112 @@ DEFAULT_TARGET_EXPORT_SECONDS = 20
 # Recalage du temps estimé selon la machine
 MESH_TIME_FACTOR_MIN, MESH_TIME_FACTOR_MAX = 0.2, 20.0
 MESH_TIME_MIN_SECONDS = 2.0
+# Nouvelle clé quand la loi de base change : l'ancien recalage ne vaut plus
+MESH_TIME_FACTOR_KEY = "mesh_time_factor_v3"
+
+
+# Calculs longs dans un fil à part : FreeCAD reste vivant (fenêtres
+# redessinées, bouton « Abandonner »). Un maillage lancé ne s'interrompt
+# pas : abandonné, il se termine en arrière-plan et son résultat est perdu.
+BACKGROUND_DIALOG_DELAY = 0.5  # s avant d'afficher la fenêtre de progression
+BACKGROUND_POLL = 0.03
+
+
+def _background_threads():
+    """Calculs abandonnés encore en cours (gardés d'un lancement de la macro à l'autre)."""
+    threads = getattr(FreeCAD, "_printer_3mf_workflow_threads", None)
+    if threads is None:
+        threads = []
+        FreeCAD._printer_3mf_workflow_threads = threads
+    threads[:] = [t for t in threads if t.is_alive()]
+    return threads
+
+
+def _progress_dialog(text, cancellable):
+    dialog = QtGui.QProgressDialog(text, tr("btn_abandon") if cancellable else "", 0, 100)
+    if not cancellable:
+        dialog.setCancelButton(None)
+    dialog.setWindowTitle(tr("progress_title"))
+    dialog.setWindowModality(QtCore.Qt.ApplicationModal)
+    dialog.setMinimumDuration(0)
+    dialog.setAutoClose(False)
+    dialog.setAutoReset(False)
+    dialog.setMinimumWidth(420)
+    dialog.show()
+    return dialog
+
+
+def _show_progress(dialog, text, elapsed, expected):
+    if expected > 0 and elapsed <= expected:
+        dialog.setRange(0, 100)
+        dialog.setValue(int(100 * elapsed / expected))
+        line = tr("progress_elapsed").format(elapsed=_format_duration(elapsed),
+                                             total=_format_duration(expected))
+    else:
+        dialog.setRange(0, 0)   # barre animée, sans fin prévue
+        line = tr("progress_elapsed_over").format(elapsed=_format_duration(elapsed))
+    dialog.setLabelText(f"{text}\n\n{line}")
+
+
+def run_in_background(func, text=None, expected_seconds=0.0, deadline=None, cancellable=True):
+    """
+    Exécute func() dans un fil à part en gardant FreeCAD vivant.
+    `text` : message de la fenêtre de progression (affichée après
+    BACKGROUND_DIALOG_DELAY, avec « Abandonner » si `cancellable`) ;
+    sans texte, pas de fenêtre. `deadline` (time.perf_counter()) : au-delà,
+    on n'attend plus. Retourne (True, résultat), ou (False, None) si
+    abandonné ou trop long ; une erreur de func est relancée ici.
+    """
+    box = {}
+
+    def work():
+        try:
+            box["result"] = func()
+        except BaseException as e:
+            box["error"] = e
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    try:
+        app = QtGui.QApplication.instance()
+    except Exception:
+        app = None
+    start, dialog = time.perf_counter(), None
+    try:
+        while True:
+            thread.join(BACKGROUND_POLL)
+            if not thread.is_alive():
+                break
+            now = time.perf_counter()
+            if deadline is not None and now > deadline:
+                _background_threads().append(thread)
+                return False, None
+            if app is None:
+                continue
+            if text and dialog is None and now - start > BACKGROUND_DIALOG_DELAY:
+                dialog = _progress_dialog(text, cancellable)
+            if dialog is not None:
+                if dialog.wasCanceled():
+                    _background_threads().append(thread)
+                    return False, None
+                _show_progress(dialog, text, now - start, expected_seconds)
+            app.processEvents()
+    finally:
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+    if "error" in box:
+        raise box["error"]
+    return True, box.get("result")
+
+
+def wait_abandoned_meshes():
+    """Attend la fin des maillages abandonnés : ils prendraient le processeur
+    aux suivants (et fausseraient les durées mesurées)."""
+    threads = _background_threads()
+    if threads:
+        run_in_background(lambda: [t.join() for t in threads],
+                          text=tr("progress_finish"), cancellable=False)
 
 
 def _count_facets(shape, linear, angular):
@@ -2695,82 +2851,181 @@ def _count_facets(shape, linear, angular):
     return max(m.CountFacets, 1)
 
 
-def _fit_law(shape, target, mesh_args, cap=None):
+def _power(p0, p1):
+    """Puissance n ∝ (1 / réglage) ** p entre deux essais (réglage, triangles)."""
+    (v0, n0), (v1, n1) = p0, p1
+    return min(max(math.log(n1 / n0) / math.log(v0 / v1), 0.0), 3.0)
+
+
+def _trial(shape, args, samples=None, deadline=None):
+    """
+    (triangles, secondes) d'un maillage d'essai, ajouté à `samples`, ou None
+    s'il n'a pas fini avant `deadline` (il se termine alors en arrière-plan).
+    """
+    t0 = time.perf_counter()
+    done, n = run_in_background(lambda: _count_facets(shape, *args), deadline=deadline)
+    if not done:
+        return None
+    seconds = time.perf_counter() - t0
+    if samples is not None:
+        samples.append((n, seconds))
+    return n, seconds
+
+
+def _variable_seconds(n_triangles):
+    """Part du temps de maillage due aux triangles, pour la sphère de référence."""
+    return (n_triangles * SECONDS_PER_TRIANGLE
+            * max(1.0, n_triangles / TRIANGLES_REFERENCE) ** TRIANGLES_COST_GROWTH)
+
+
+def _speed_ratio(n_triangles, seconds):
+    """Lenteur d'un objet par rapport à la sphère de référence, d'après un maillage."""
+    return min(max(seconds / max(_variable_seconds(n_triangles), 1e-9),
+                   OBJECT_SPEED_MIN), OBJECT_SPEED_MAX)
+
+
+def _object_speed(samples):
+    """Lenteur de l'objet d'après son plus long essai (1 s'ils ont tous été trop courts)."""
+    n, seconds = max(samples, key=lambda s: s[1], default=(0, 0.0))
+    return _speed_ratio(n, seconds) if seconds >= OBJECT_SPEED_MIN_SECONDS else 1.0
+
+
+def _fit_law(shape, values, mesh_args, deadline, first=None, ceiling=None, samples=None,
+             stop=None):
     """
     Loi « nombre de triangles selon un réglage », mesurée par des maillages
-    d'essai où seul ce réglage varie (`mesh_args(valeur)` donne les deux
-    réglages de l'essai), du plus grossier au plus fin tant que l'essai
-    suivant reste léger. Le nombre de triangles suit à peu près une puissance
-    du réglage, prise sur les deux essais les plus fins.
-    Retourne (valeur, triangles, puissance) : n(x) = triangles * (valeur / x) ** puissance.
+    d'essai (`mesh_args(valeur)` donne les deux réglages de l'essai), du plus
+    grossier au plus fin tant que l'essai suivant reste léger et finit avant
+    `deadline` (time.perf_counter()). `first` : premier essai déjà fait
+    (valeur, triangles, secondes). `ceiling` : (triangles, secondes) au plus
+    pour le premier essai, quand `first` manque (sans prévision, il pourrait
+    durer des minutes). Les essais faits sont ajoutés à `samples`.
+    `stop` : {"deadline": limite ferme d'un essai, "abandoned": bool} ; un
+    essai plus long que prévu est abandonné à la limite, et plus aucun
+    essai n'est fait ensuite (le maillage abandonné continue sur cette forme).
+    Retourne None si aucun essai n'a eu lieu, sinon (essais, puissance
+    d'extrapolation) : essais = [(valeur, triangles)] du plus grossier au plus fin.
     """
-    values = []
-    for k in ESTIMATE_FACTORS:
-        v = target * k if cap is None else min(target * k, cap)
-        if not values or v < values[-1]:
-            values.append(v)
-    if len(values) == 1:
-        # Réglage déjà grossier : un essai au réglage demandé suffit
-        return (target, _count_facets(shape, *mesh_args(target)), 2.0)
-
-    trials = []
+    trials, seen, last_seconds = [], set(), 0.0
+    if first is not None:
+        trials.append(first[:2])
+        seen.add(mesh_args(first[0]))
+        last_seconds = first[2]
     for v in values:
+        if stop is not None and stop["abandoned"]:
+            break
+        args = mesh_args(v)
+        if args in seen or (first is not None and v >= first[0]):
+            continue   # réglage plafonné ou au plancher : même maillage
+        if last_seconds > ESTIMATE_MAX_TRIAL_SECONDS:
+            break      # déjà lourd : on s'arrête là
         if trials:
-            (v_last, n_last) = trials[-1]
-            # Avant le 2e essai, la puissance n'est pas connue : une prévision
-            # au pire (2) arrêtait souvent les essais après un seul, et la loi
-            # extrapolée à 2 sur un facteur 256 donnait des millions de triangles
-            power = 1.0
+            # Prévision de l'essai suivant, prudente car la puissance croît
+            # quand on affine ; durée à la vitesse mesurée sur l'essai précédent
+            power = TRIAL_FORECAST_FIRST_POWER
             if len(trials) >= 2:
-                (v0, n0) = trials[-2]
-                power = min(max(math.log(n_last / n0) / math.log(v0 / v_last), 0.0), 2.5)
-            if n_last * (v_last / v) ** power > ESTIMATE_MAX_TRIAL_FACETS:
-                break
-        t0 = time.perf_counter()
-        trials.append((v, _count_facets(shape, *mesh_args(v))))
-        if time.perf_counter() - t0 > 1.0:
-            break   # déjà lourd : on s'arrête là
-    (v_last, n_last) = trials[-1]
-    if len(trials) >= 2:
-        (v0, n0) = trials[-2]
-        power = min(max(math.log(n_last / n0) / math.log(v0 / v_last), 0.0), 2.5)
-    else:
-        power = 2.0   # prudent
-    return (v_last, n_last, power)
+                power = min(max(_power(trials[-2], trials[-1]), 1.0) * TRIAL_FORECAST_MARGIN, 3.0)
+            (v_last, n_last) = trials[-1]
+            n_next = n_last * (v_last / v) ** power
+            if n_next > ESTIMATE_MAX_TRIAL_FACETS:
+                # Trop lourd : essai intermédiaire juste sous le plafond (sans
+                # 2e essai, la loi serait une extrapolation à l'aveugle)
+                n_next = ESTIMATE_MAX_TRIAL_FACETS * TRIAL_FILL
+                v = v_last * (n_last / n_next) ** (1 / power)
+                args = mesh_args(v)
+                if v > v_last / TRIAL_MIN_STEP or args in seen:
+                    break
+            seconds_next = _speed_ratio(n_last, last_seconds) * _variable_seconds(n_next)
+        elif ceiling is not None:
+            n_next, seconds_next = ceiling
+        else:
+            n_next, seconds_next = 0, 0.0
+        # Seulement s'il reste léger et tient dans le temps restant
+        if n_next > ESTIMATE_MAX_TRIAL_FACETS or time.perf_counter() + seconds_next > deadline:
+            break
+        seen.add(args)
+        result = _trial(shape, args, samples, stop["deadline"] if stop else None)
+        if result is None:
+            stop["abandoned"] = True
+            break
+        n, last_seconds = result
+        trials.append((v, n))
+    if not trials or (len(trials) == 1 and first is None):
+        # Un seul essai ne dit rien de l'effet du réglage : loi sans valeur
+        # (la loi « ensemble », toujours présente, garde son premier essai)
+        return None
+    if len(trials) == 1:
+        return trials, SINGLE_TRIAL_POWER
+    # Le nombre de triangles grimpe de plus en plus vite quand on affine :
+    # au-delà des essais, la puissance continue de croître
+    power = _power(trials[-2], trials[-1])
+    if len(trials) >= 3:
+        power += ESTIMATE_CURVATURE * max(power - _power(trials[-3], trials[-2]), 0.0)
+    return trials, min(power, 3.0)
 
 
 def _law_value(law, x):
-    v, n, power = law
-    return n * (v / max(x, 1e-9)) ** power
+    """Triangles pour le réglage x : interpolation entre essais, extrapolation au-delà."""
+    trials, power = law
+    x = max(x, 1e-9)
+    (v_first, n_first) = trials[0]
+    if x >= v_first:
+        return n_first
+    for (v0, n0), (v1, n1) in zip(trials, trials[1:]):
+        if x >= v1:
+            return n0 * (v0 / x) ** _power((v0, n0), (v1, n1))
+    (v_last, n_last) = trials[-1]
+    return n_last * (v_last / x) ** power
 
 
 class MeshCostModel:
     """
     Coût du maillage des objets sélectionnés, pour n'importe quels réglages :
-    une fois les lois mesurées (moins d'une seconde), une estimation n'est
+    une fois les lois mesurées (ESTIMATE_MAX_SECONDS au plus), une estimation n'est
     qu'un calcul, d'où l'affichage en direct dans la fenêtre d'options.
-    Le nombre de triangles dépend de deux réglages, chacun pouvant être celui
-    qui limite : on garde, pour chaque objet, le plus grand des deux.
+    Le nombre de triangles dépend de deux réglages, dont les effets se
+    cumulent : trois lois par objet, précision seule, angle seul, et les deux
+    ensemble (réglages de la fenêtre multipliés par un même facteur) ; on
+    garde la plus grande. La durée se calcule objet par objet, à la vitesse
+    mesurée pendant ses essais.
     """
 
-    def __init__(self, laws, time_factor=1.0):
-        self.laws = laws                  # [(loi précision, loi angle)] par objet
+    def __init__(self, laws, time_factor=1.0, reference=(1.0, 1.0)):
+        self.laws = laws                  # [(loi précision, loi angle, loi ensemble, lenteur)] par objet
         self.time_factor = time_factor    # recalage propre à la machine (fichier ini)
+        self.reference = reference        # réglages de la loi « ensemble » (facteur 1)
+
+    def object_triangles(self, linear_deflection, angular_deflection):
+        """Triangles de chaque objet pour ces réglages."""
+        d0, a0 = self.reference
+        # Plus petit facteur commun dont les réglages sont tous deux plus
+        # grossiers que ceux demandés : la loi « ensemble » y donne un minimum sûr
+        scale = max(linear_deflection / d0, angular_deflection / a0)
+        # (lois précision et angle absentes quand le temps d'essai était épuisé)
+        return [max(_law_value(lin, linear_deflection) if lin else 0,
+                    _law_value(ang, angular_deflection) if ang else 0,
+                    _law_value(both, scale))
+                for lin, ang, both, _speed in self.laws]
 
     def triangles(self, linear_deflection, angular_deflection):
-        return sum(max(_law_value(lin, linear_deflection), _law_value(ang, angular_deflection))
-                   for lin, ang in self.laws)
+        return sum(self.object_triangles(linear_deflection, angular_deflection))
 
-    @staticmethod
-    def base_seconds(n_triangles):
-        """Durée avant recalage : de plus en plus chère par triangle quand le maillage grossit."""
-        return (n_triangles * SECONDS_PER_TRIANGLE
-                * max(1.0, math.sqrt(n_triangles / TRIANGLES_REFERENCE)))
+    def base_seconds(self, counts):
+        """Durée avant recalage pour ces nombres de triangles (un par objet)."""
+        return MESH_FIXED_SECONDS + sum(law[3] * _variable_seconds(n)
+                                        for law, n in zip(self.laws, counts))
+
+    def real_base_seconds(self, linear_deflection, angular_deflection, n_real):
+        """Durée avant recalage d'un vrai maillage de `n_real` triangles en tout
+        (répartis entre les objets comme l'estimation)."""
+        counts = self.object_triangles(linear_deflection, angular_deflection)
+        ratio = n_real / max(sum(counts), 1)
+        return self.base_seconds([n * ratio for n in counts])
 
     def estimate(self, linear_deflection, angular_deflection):
         """(triangles, secondes) pour ces réglages (angle en radians)."""
-        n = self.triangles(linear_deflection, angular_deflection)
-        return int(n), self.base_seconds(n) * self.time_factor
+        counts = self.object_triangles(linear_deflection, angular_deflection)
+        return int(sum(counts)), self.base_seconds(counts) * self.time_factor
 
     def optimize(self, target_seconds, linear_deflection, angular_deflection,
                  min_linear=None, min_angular=None):
@@ -2811,21 +3066,82 @@ def build_mesh_cost_model(selection, linear_deflection, angular_deflection):
     Retourne un MeshCostModel, ou None si la mesure échoue.
     """
     d, a = float(linear_deflection), float(angular_deflection)
-    laws = []
+    # Pas d'essai plus fin que les planchers de l'optimisation (sauf réglage
+    # demandé plus fin encore) : au-delà, on extrapole
+    min_d, min_a = min(d, OPTIMIZE_MIN_LINEAR), min(a, OPTIMIZE_MIN_ANGULAR)
+
+    def lin_of(k):
+        return max(d * k, min_d)
+
+    def ang_of(k):
+        return min(max(a * k, min_a), MAX_ANGULAR_DEFLECTION)
+
+    def both_args(k):
+        return (lin_of(k), ang_of(k))
+
+    # Un maillage abandonné encore en cours fausserait les durées mesurées
+    wait_abandoned_meshes()
+    deadline = time.perf_counter() + ESTIMATE_MAX_SECONDS
+    # Au-delà, un essai plus long que prévu est abandonné
+    stop = {"deadline": deadline + ESTIMATE_GRACE_SECONDS, "abandoned": False}
     try:
-        for obj in selection:
-            shape = global_shape(obj)
-            diag = max(shape.BoundBox.DiagonalLength, 1e-6)
+        shapes = [global_shape(obj) for obj in selection]
+        # Objets identiques (copies, même placées autrement) : mesurés une fois
+        keys = [(len(s.Faces), len(s.Edges), len(s.Vertexes),
+                 round(sum(e.Length for e in s.Edges), 2)) for s in shapes]
+        distinct = {}
+        for shape, key in zip(shapes, keys):
+            distinct.setdefault(key, shape)
+
+        # 1) Un essai par objet, obligatoire : les deux réglages ensemble,
+        #    bien plus grossiers que ceux de la fenêtre
+        firsts, samples = {}, {}
+        for key, shape in distinct.items():
+            samples[key] = []
+            t0 = time.perf_counter()
+            result = _trial(shape, both_args(BOTH_FIRST_FACTOR), samples[key],
+                            max(stop["deadline"], t0 + FIRST_TRIAL_MIN_SECONDS))
+            if result is None:
+                # Même ce maillage très grossier est trop long : réglages
+                # extrêmes, l'extrapolation depuis un plafond suffit à prévenir
+                stop["abandoned"] = True
+                result = (ESTIMATE_MAX_TRIAL_FACETS, time.perf_counter() - t0)
+                samples[key].append(result)
+            firsts[key] = (BOTH_FIRST_FACTOR,) + tuple(result)
+
+        # 2) Le temps restant, partagé entre les objets ; pour chacun, la loi
+        #    « ensemble » (la plus utile) passe d'abord et en a la plus grande part
+        def share(fraction):
+            now = time.perf_counter()
+            return now + max(deadline - now, 0.0) * fraction
+
+        known, todo = {}, len(distinct)
+        start = ESTIMATE_FACTORS[0]
+        for key, shape in distinct.items():
+            # Les deux ensemble, en gardant leur rapport
+            both = _fit_law(shape, list(ESTIMATE_FACTORS), both_args,
+                            share(BOTH_TIME_SHARE / todo), first=firsts[key], samples=samples[key],
+                            stop=stop)
+            # Les lois suivantes commencent par des réglages plus grossiers que
+            # ceux de la loi « ensemble » au même facteur : elle borne leur 1er essai
+            n_start = _law_value(both, start)
+            ceiling = (n_start, _object_speed(samples[key]) * _variable_seconds(n_start))
             # Effet de la précision seule (tolérance angulaire sans effet)
-            lin = _fit_law(shape, d, lambda v: (v, MAX_ANGULAR_DEFLECTION))
+            lin = _fit_law(shape, [lin_of(k) for k in ESTIMATE_FACTORS],
+                           lambda v: (v, MAX_ANGULAR_DEFLECTION), share(1 / (2 * todo)),
+                           ceiling=ceiling, samples=samples[key], stop=stop)
             # Effet de la tolérance angulaire seule (précision grossière)
-            coarse = max(d, diag / 200)
-            ang = _fit_law(shape, a, lambda v: (coarse, v), cap=MAX_ANGULAR_DEFLECTION)
-            laws.append((lin, ang))
+            coarse = max(lin_of(start), max(shape.BoundBox.DiagonalLength, 1e-6) / 200)
+            ang = _fit_law(shape, [ang_of(k) for k in ESTIMATE_FACTORS],
+                           lambda v: (coarse, v), share(1 / (2 * todo - 1)),
+                           ceiling=ceiling, samples=samples[key], stop=stop)
+            known[key] = (lin, ang, both, _object_speed(samples[key]))
+            todo -= 1
+        laws = [known[key] for key in keys]
     except Exception as e:
         if DEBUG: print("⚠️ Estimation du maillage impossible :", e)
         return None
-    return MeshCostModel(laws, get_mesh_time_factor())
+    return MeshCostModel(laws, get_mesh_time_factor(), (d, a))
 
 
 def get_mesh_time_factor():
@@ -2833,29 +3149,31 @@ def get_mesh_time_factor():
     try:
         config = configparser.ConfigParser(interpolation=None)
         config.read(INI_FILE, encoding="utf-8")
-        value = float(config["Settings"].get("mesh_time_factor", "1"))
+        value = float(config["Settings"].get(MESH_TIME_FACTOR_KEY, "1"))
         return min(max(value, MESH_TIME_FACTOR_MIN), MESH_TIME_FACTOR_MAX)
     except Exception:
         return 1.0
 
 
-def update_mesh_time_factor(model, linear_deflection, angular_deflection, real_seconds):
+def update_mesh_time_factor(model, linear_deflection, angular_deflection, n_triangles, real_seconds):
     """
-    Après un vrai maillage : rapproche le recalage du rapport temps réel /
-    temps estimé (moyenne géométrique avec l'ancien, pour lisser), et
-    l'enregistre. Ignoré pour les maillages trop courts (peu représentatifs).
+    Après un vrai maillage de `n_triangles` avec ces réglages : rapproche le
+    recalage du rapport temps réel / temps de base (moyenne géométrique avec
+    l'ancien, pour lisser), et l'enregistre. Le nombre réel de triangles est
+    utilisé : le recalage ne corrige que l'écart entre les essais et l'export
+    réel, pas une erreur sur le nombre de triangles. Ignoré pour les
+    maillages trop courts.
     """
     if model is None:
         return
-    n = model.triangles(linear_deflection, angular_deflection)
-    base = MeshCostModel.base_seconds(n)
+    base = model.real_base_seconds(linear_deflection, angular_deflection, n_triangles)
     if base < MESH_TIME_MIN_SECONDS or real_seconds <= 0:
         return
     ratio = real_seconds / base
     factor = math.sqrt(model.time_factor * ratio)
     factor = min(max(factor, MESH_TIME_FACTOR_MIN), MESH_TIME_FACTOR_MAX)
     try:
-        set_ini_setting("mesh_time_factor", f"{factor:.3f}")
+        set_ini_setting(MESH_TIME_FACTOR_KEY, f"{factor:.3f}")
     except Exception:
         pass
     if DEBUG:
@@ -2948,13 +3266,20 @@ def ask_heavy_mesh_dialog(n_triangles, seconds):
     return box.clickedButton() == btn_continue
 
 
+class MeshAbandoned(Exception):
+    """Maillage abandonné par l'utilisateur (bouton de la fenêtre de progression)."""
+
+
 def mesh_selection(selection, names,
                    linear_deflection=DEFAULT_LINEAR_DEFLECTION,
-                   angular_deflection=DEFAULT_ANGULAR_DEFLECTION):
+                   angular_deflection=DEFAULT_ANGULAR_DEFLECTION,
+                   progress_text=None, expected_seconds=0.0):
     """
     Maille chaque objet sélectionné, dans le repère global du document
     (placement des App::Part parents compris).
     Rien n'est ajouté au document (pas d'objet temporaire, pas de recompute).
+    Le maillage se fait dans un fil à part : FreeCAD reste vivant, avec une
+    fenêtre de progression (`progress_text`) dont « Abandonner » lève MeshAbandoned.
 
     Retourne (liste de FreeCADPart, Mesh.Mesh de l'ensemble pour le STL).
 
@@ -2963,21 +3288,29 @@ def mesh_selection(selection, names,
     Déviation angulaire : la déviation angulaire maximale d'une section de maillage à la suivante. Ce paramètre
         est utilisé lors du maillage de surfaces courbes.
     """
-    parts = []
-    merged = Mesh.Mesh()
-    for obj, name in zip(selection, names):
-        shape = global_shape(obj)
-        mesh = MeshPart.meshFromShape(
-            Shape=shape,
-            LinearDeflection=float(linear_deflection),
-            AngularDeflection=float(angular_deflection),
-            Relative=False
-        )
-        points, facets = mesh.Topology
-        parts.append(FreeCADPart(name, [(p.x, p.y, p.z) for p in points],
-                                 [tuple(f) for f in facets]))
-        merged.addMesh(mesh)
-    return parts, merged
+    # Le document est lu ici ; seul le maillage des copies passe dans le fil à part
+    shapes = [global_shape(obj) for obj in selection]
+
+    def work():
+        parts = []
+        merged = Mesh.Mesh()
+        for shape, name in zip(shapes, names):
+            mesh = MeshPart.meshFromShape(
+                Shape=shape,
+                LinearDeflection=float(linear_deflection),
+                AngularDeflection=float(angular_deflection),
+                Relative=False
+            )
+            points, facets = mesh.Topology
+            parts.append(FreeCADPart(name, [(p.x, p.y, p.z) for p in points],
+                                     [tuple(f) for f in facets]))
+            merged.addMesh(mesh)
+        return parts, merged
+
+    done, result = run_in_background(work, text=progress_text, expected_seconds=expected_seconds)
+    if not done:
+        raise MeshAbandoned()
+    return result
 
 def _fmt_coord(v):
     """Coordonnée au micron près, sans zéros inutiles."""
@@ -4221,7 +4554,7 @@ def get_valid_selection():
     return selection
 
 def export_freecad_files(selection, names, base_name, generate_stl,
-                         linear_value, angular_value):
+                         linear_value, angular_value, estimate=(0, 0.0)):
     """
     Maille la sélection une seule fois et :
     - écrit le STL si demandé (tous les objets dans un seul STL)
@@ -4230,14 +4563,21 @@ def export_freecad_files(selection, names, base_name, generate_stl,
 
     Aucun fichier 3MF n'est écrit ici : le 3MF de travail n'est
     modifié qu'une fois, à la fin du traitement.
+    `estimate` : (triangles, secondes) prévus, pour la fenêtre de progression.
 
-    Retourne None en cas d'erreur de maillage.
+    Retourne None en cas d'erreur de maillage, "abandoned" si l'utilisateur
+    a abandonné le maillage.
     """
     if DEBUGPIPE:
         print('Début export_freecad_files')
 
     try:
-        parts, mesh = mesh_selection(selection, names, linear_value, angular_value)
+        parts, mesh = mesh_selection(
+            selection, names, linear_value, angular_value,
+            progress_text=tr("progress_mesh").format(tri=_format_triangles(estimate[0])),
+            expected_seconds=estimate[1])
+    except MeshAbandoned:
+        return "abandoned"
     except Exception as e:
         show_message(tr("error_title"), f"{tr('error_export_3mf')} {e}")
         return None
@@ -4635,6 +4975,13 @@ def export_replace_geometry():
     # Maillage très fin : on prévient avant de bloquer FreeCAD longtemps.
     # « Revenir aux options » rouvre la fenêtre (rien n'a encore été écrit).
     cost_model = cached_mesh_cost_model(selection)
+    if cost_model is not None:
+        # Réglages très changés dans la fenêtre : l'extrapolation depuis les
+        # essais de l'ouverture serait peu sûre, on les refait
+        d0, a0 = cost_model.reference
+        ratios = (linear_value / d0, angular_value / a0)
+        if any(r > ESTIMATE_REBUILD_FACTOR or r < 1 / ESTIMATE_REBUILD_FACTOR for r in ratios):
+            cost_model = None
     if cost_model is None:
         cost_model = build_mesh_cost_model(selection, linear_value, angular_value)
     est_triangles, est_seconds = (cost_model.estimate(linear_value, angular_value)
@@ -4651,6 +4998,7 @@ def export_replace_geometry():
     #    d'abord sauvegardé (base_name.old.date.3mf).
     # ------------------------------------------------------------
     backed_up = False
+    replaced_3mf = None   # sauvegarde du 3MF remplacé par la base (rendu si abandon)
     if base3mf_path and os.path.exists(base3mf_path):
         try:
             if os.path.exists(fc_3mf) and os.path.samefile(base3mf_path, fc_3mf):
@@ -4660,6 +5008,7 @@ def export_replace_geometry():
                 if os.path.exists(fc_3mf):
                     rotate_old_backups(base_name, MAX_OLD_BACKUPS)
                     backed_up = True
+                    replaced_3mf = newest_backup(base_name)
                 shutil.copy(base3mf_path, fc_3mf)
                 fc_3mf_existed_at_start = True
                 if DEBUG:
@@ -4711,12 +5060,22 @@ def export_replace_geometry():
     # ------------------------------------------------------------
     # 7) Maillage FreeCAD (+ STL éventuel). Aucun 3MF écrit ici.
     # ------------------------------------------------------------
+    wait_abandoned_meshes()
     t_mesh = time.perf_counter()
     parts = export_freecad_files(selection, names, base_name, generate_stl,
-                                 linear_value, angular_value)
+                                 linear_value, angular_value, (est_triangles, est_seconds))
     if parts is None:
         return
+    if parts == "abandoned":
+        # Le 3MF de travail redevient ce qu'il était, puis retour aux options
+        if replaced_3mf and os.path.exists(replaced_3mf):
+            try:
+                shutil.copy(replaced_3mf, fc_3mf)
+            except Exception as e:
+                if DEBUG: print("Erreur en rendant le 3MF remplacé par la base :", e)
+        return "restart"
     update_mesh_time_factor(cost_model, linear_value, angular_value,
+                            sum(len(p.triangles) for p in parts),
                             time.perf_counter() - t_mesh)
 
     # ------------------------------------------------------------

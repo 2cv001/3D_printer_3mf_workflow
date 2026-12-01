@@ -68,8 +68,9 @@ def run(answer, linear):
 
 
 asked.clear()
-result, written = run(False, 0.0005)
-expect(len(asked) == 1, f"précision 0,0005 : la question est posée (estimation {asked})")
+# (0,0005 mm : 400 000 triangles en 20 s mesurés le 2026-12-01, sous le seuil)
+result, written = run(False, 0.0001)
+expect(len(asked) == 1, f"précision 0,0001 : la question est posée (estimation {asked})")
 expect(result == "restart" and not written, f"Revenir aux options : retour aux options, rien d'écrit ({result}, {written})")
 
 asked.clear()
