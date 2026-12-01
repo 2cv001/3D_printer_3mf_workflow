@@ -1014,32 +1014,68 @@ def ask_unsaved_dialog(doc):
 # -------------------------
 # Rotation des sauvegardes
 # -------------------------
+def _3mf_signature(path):
+    """
+    Empreinte du contenu d'un 3MF (archive zip) : nom, CRC et taille de
+    chaque fichier interne, lus dans le sommaire de l'archive seulement.
+    None si le fichier n'est pas une archive lisible.
+    """
+    try:
+        with zipfile.ZipFile(path) as z:
+            return sorted((i.filename, i.CRC, i.file_size) for i in z.infolist())
+    except Exception:
+        return None
+
+
+def same_3mf_content(path_a, path_b):
+    """Même contenu (les dates internes à l'archive sont ignorées)."""
+    sig_a = _3mf_signature(path_a)
+    if sig_a is None:
+        return False
+    return sig_a == _3mf_signature(path_b)
+
+
+def _list_backups(base_name):
+    """Sauvegardes base_name.old*.3mf, de la plus récente à la plus ancienne."""
+    dir_name = os.path.dirname(base_name) or "."
+    prefix = os.path.basename(base_name) + ".old."
+    backups = [os.path.join(dir_name, f) for f in os.listdir(dir_name)
+               if f.startswith(prefix) and f.endswith(".3mf")]
+    backups.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return backups
+
+
+def newest_backup(base_name):
+    """Sauvegarde la plus récente (juste après rotate_old_backups : le 3MF sauvegardé)."""
+    backups = _list_backups(base_name)
+    return backups[0] if backups else None
+
+
 def rotate_old_backups(base_name, max_backups):
     """
     Sauvegarde le fichier base_name.3mf sous la forme :
         base_name.old.YYYY-MM-DD-HH-MM-SS.3mf
-
-    Et conserve uniquement les max_backups fichiers les plus récents.
+    sauf si une sauvegarde a déjà le même contenu (rien n'a changé depuis),
+    et conserve uniquement les max_backups fichiers les plus récents.
     """
     fc_3mf = base_name + ".3mf"
     if not os.path.exists(fc_3mf):
         return
 
-    # 1) Créer un backup daté
-    timestamp = time.strftime("%Y-%m-%d-%H-%M-%S")
-    backup_path = f"{base_name}.old.{timestamp}.3mf"
-    shutil.copy(fc_3mf, backup_path)
+    # 1) Créer un backup daté, s'il apporte quelque chose
+    duplicate = next((b for b in _list_backups(base_name) if same_3mf_content(fc_3mf, b)), None)
+    if duplicate is not None:
+        # Elle compte désormais comme la plus récente (pas supprimée en premier)
+        os.utime(duplicate, None)
+        if DEBUG:
+            print("3MF inchangé depuis la sauvegarde", os.path.basename(duplicate),
+                  ": pas de nouvelle sauvegarde")
+    else:
+        timestamp = time.strftime("%Y-%m-%d-%H-%M-%S")
+        shutil.copy(fc_3mf, f"{base_name}.old.{timestamp}.3mf")
 
-    # 2) Lister tous les backups datés
-    dir_name = os.path.dirname(base_name) or "."
-    prefix = os.path.basename(base_name) + ".old."
-    suffix = ".3mf"
-
-    backups = []
-    for fname in os.listdir(dir_name):
-        if fname.startswith(prefix) and fname.endswith(suffix):
-            full = os.path.join(dir_name, fname)
-            backups.append(full)
+    # 2) et 3) Sauvegardes, de la plus récente à la plus ancienne
+    backups = _list_backups(base_name)
 
     # 3) Trier par date de modification (du plus récent au plus ancien)
     backups.sort(key=lambda p: os.path.getmtime(p), reverse=True)
