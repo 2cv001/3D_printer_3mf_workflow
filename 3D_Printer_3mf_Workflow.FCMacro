@@ -2625,7 +2625,10 @@ def _fit_law(shape, target, mesh_args, cap=None):
     for v in values:
         if trials:
             (v_last, n_last) = trials[-1]
-            power = 2.0
+            # Avant le 2e essai, la puissance n'est pas connue : une prévision
+            # au pire (2) arrêtait souvent les essais après un seul, et la loi
+            # extrapolée à 2 sur un facteur 256 donnait des millions de triangles
+            power = 1.0
             if len(trials) >= 2:
                 (v0, n0) = trials[-2]
                 power = min(max(math.log(n_last / n0) / math.log(v0 / v_last), 0.0), 2.5)
