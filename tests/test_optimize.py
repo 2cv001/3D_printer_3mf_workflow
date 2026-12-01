@@ -79,10 +79,14 @@ def drive():
     dlg.grab().save(os.path.join(S, "dialog_initial.png"))
     state["initial"] = (spin_lin.value(), spin_ang.value(), lbl.text(), lbl.styleSheet())
     # Changement en direct
-    spin_ang.setValue(1.0)
-    state["live_1deg"] = (lbl.text(), lbl.styleSheet())
+    spin_ang.setValue(10.0)
+    state["live_10deg"] = (lbl.text(), lbl.styleSheet())
+    # Pas plus fin que les minimums des champs
+    spin_lin.setValue(0.001)
     spin_ang.setValue(0.2)
-    dlg.grab().save(os.path.join(S, "dialog_heavy.png"))
+    state["min"] = (spin_lin.value(), spin_ang.value())
+    dlg.grab().save(os.path.join(S, "dialog_finest.png"))
+    spin_lin.setValue(0.05)
     spin_ang.setValue(3.0)
     # Optimisation pour 20 s puis 2 s puis 600 s
     for t in (20, 2, 600):
@@ -104,13 +108,14 @@ for k, v in state.items():
     log(k, v)
 
 expect("Temps export : ~" in state["initial"][2] and "triangles" in state["initial"][2], "estimation affichée à l'ouverture")
-expect(state["live_1deg"][0] != state["initial"][2], "l'estimation change en direct (angle 1°)")
+expect(state["live_10deg"][0] != state["initial"][2], "l'estimation change en direct (angle 10°)")
+expect(state["min"] == (0.02, 3.0), f"champs bloqués à 0,02 mm et 3° ({state['min']})")
 lin20, ang20, _ = state["opt_20"]
-expect(lin20 >= 0.01 and ang20 >= 2.0, f"20 s : planchers respectés ({lin20} mm, {ang20}°)")
+expect(lin20 >= 0.02 and ang20 >= 3.0, f"20 s : planchers respectés ({lin20} mm, {ang20}°)")
 lin2, ang2, _ = state["opt_2"]
 expect(lin2 >= lin20 and ang2 >= ang20, f"2 s : plus grossier que pour 20 s ({lin2}, {ang2})")
 lin600, ang600, _ = state["opt_600"]
-expect((lin600, ang600) == (0.01, 2.0), f"600 s : planchers atteints ({lin600}, {ang600})")
+expect((lin600, ang600) == (0.02, 3.0), f"600 s : planchers atteints ({lin600}, {ang600})")
 expect(res is not None and abs(res[4] - state["final"][0]) < 1e-9, "les valeurs optimisées sont celles renvoyées")
 ini = open(INI, encoding="utf-8").read()
 expect("target_export_seconds = 5" in ini, "temps visé mémorisé dans le ini")

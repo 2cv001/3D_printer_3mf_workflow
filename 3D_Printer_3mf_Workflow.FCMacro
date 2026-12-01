@@ -232,8 +232,7 @@ TRANSLATIONS = {
         "btn_optimize": "Optimiser la finesse",
         "hint_optimize": "Choisit la précision et la tolérance angulaire les plus fines dont\n"
                          "l'export estimé tient dans ce temps, en gardant leur rapport.\n"
-                         "Jamais plus fin que 0,01 mm et 2° : en dessous, l'impression ne change plus.\n"
-                         "L'estimation se recale à chaque export sur cette machine.",
+                         "Jamais plus fin que 0,02 mm et 3°, les minimums des deux champs.",
         "unit_million": "{n} millions de",
         "unit_billion": "{n} milliards de",
         "unit_mb": "{n} Mo",
@@ -314,13 +313,14 @@ TRANSLATIONS = {
         "info_export_slicer": "✅ Export avec récupération des paramètres du slicer :",
 
         # Aides / tooltips
-        "hint_linear": "Précision (LinearDeflection), en mm, entre 0.01 et 10 : écart maximal\n"
+        "hint_linear": "Précision (LinearDeflection), en mm, entre 0.02 et 10 : écart maximal\n"
                        "entre le maillage et la vraie surface.\n"
-                       "Valeur plus petite = maillage plus fin.\nExemple : 0.01 = haute qualité, mais fichier lourd.\n"
+                       "Valeur plus petite = maillage plus fin.\nExemple : 0.02 = le plus fin : en dessous, l'impression ne change plus.\n"
                        "Exemple : 0.1 = adapté à une imprimante FDM classique.",
-        "hint_angular": "Tolérance angulaire (AngularDeflection), en degrés (ex. : 3) : angle maximal\n"
+        "hint_angular": "Tolérance angulaire (AngularDeflection), en degrés, entre 3 et 90 : angle maximal\n"
                         "entre deux facettes voisines sur une surface courbe.\n"
-                        "Petite valeur = plus de détails, mais fichier plus lourd.",
+                        "Petite valeur = plus de facettes sur les petits rayons, fichier plus lourd.\n"
+                        "L'écart à la vraie surface ne dépasse jamais la précision.",
         "hint_positions": "Conserve la position XY sur le plateau.\n⚠️ Le Z est toujours recalculé pour éviter que l'objet soit sous le plateau.",
         "no_external_actions": "Pas encore de commandes utilisateur ajoutées.",
         "before_export_tag": "(avant l'export)",
@@ -421,8 +421,7 @@ TRANSLATIONS = {
         "btn_optimize": "Optimize fineness",
         "hint_optimize": "Chooses the finest precision and angular tolerance whose estimated\n"
                          "export fits in this time, keeping their ratio.\n"
-                         "Never finer than 0.01 mm and 2°: below that, the print does not change.\n"
-                         "The estimate adjusts itself after each export on this machine.",
+                         "Never finer than 0.02 mm and 3°, the minimums of both fields.",
         "unit_million": "{n} million",
         "unit_billion": "{n} billion",
         "unit_mb": "{n} MB",
@@ -503,13 +502,14 @@ TRANSLATIONS = {
         "info_export_slicer": "✅ Export with slicer settings recovered:",
 
         # Tooltips
-        "hint_linear": "Precision (LinearDeflection), in mm, between 0.01 and 10: maximum gap\n"
+        "hint_linear": "Precision (LinearDeflection), in mm, between 0.02 and 10: maximum gap\n"
                        "between the mesh and the real surface.\n"
-                       "Smaller value = finer mesh.\nExample: 0.01 = high quality but heavy file.\n"
+                       "Smaller value = finer mesh.\nExample: 0.02 = the finest: below that, the print does not change.\n"
                        "Example: 0.1 = suitable for standard FDM printer.",
-        "hint_angular": "Angular tolerance (AngularDeflection), in degrees (e.g. 3): maximum angle\n"
+        "hint_angular": "Angular tolerance (AngularDeflection), in degrees, between 3 and 90: maximum angle\n"
                         "between two neighbouring facets on a curved surface.\n"
-                        "Smaller value = more detail, but heavier file.",
+                        "Smaller value = more facets on small radii, heavier file.\n"
+                        "The gap to the real surface never exceeds the precision.",
         "hint_positions": "Keeps XY position on the build plate.\n⚠️  Z is always recalculated to prevent"
                           "the object from going below the build plate.",
         "no_external_actions": "No user commands added yet.",
@@ -612,8 +612,7 @@ TRANSLATIONS = {
         "btn_optimize": "Feinheit optimieren",
         "hint_optimize": "Wählt die feinste Genauigkeit und Winkeltoleranz, deren geschätzter\n"
                          "Export in diese Zeit passt, bei gleichem Verhältnis.\n"
-                         "Nie feiner als 0,01 mm und 2°: darunter ändert sich der Druck nicht mehr.\n"
-                         "Die Schätzung passt sich nach jedem Export an diesen Rechner an.",
+                         "Nie feiner als 0,02 mm und 3°, die Mindestwerte beider Felder.",
         "unit_million": "{n} Millionen",
         "unit_billion": "{n} Milliarden",
         "unit_mb": "{n} MB",
@@ -693,13 +692,14 @@ TRANSLATIONS = {
         "info_export_slicer": "✅ Export mit übernommenen Slicer-Einstellungen:",
 
         # Tooltips
-        "hint_linear": "Genauigkeit (LinearDeflection), in mm, zwischen 0.01 und 10: maximaler\n"
+        "hint_linear": "Genauigkeit (LinearDeflection), in mm, zwischen 0.02 und 10: maximaler\n"
                         "Abstand zwischen Netz und tatsächlicher Oberfläche.\n"
-                        "Kleinerer Wert = feineres Netz.\nBeispiel: 0.01 = hohe Qualität, aber große Datei.\n"
+                        "Kleinerer Wert = feineres Netz.\nBeispiel: 0.02 = am feinsten: darunter ändert sich der Druck nicht mehr.\n"
                         "Beispiel: 0.1 = geeignet für einen gewöhnlichen FDM-Drucker.",
-        "hint_angular": "Winkeltoleranz (AngularDeflection), in Grad (z.B. 3): maximaler Winkel\n"
+        "hint_angular": "Winkeltoleranz (AngularDeflection), in Grad, zwischen 3 und 90: maximaler Winkel\n"
                         "zwischen zwei benachbarten Facetten auf einer gekrümmten Fläche.\n"
-                        "Kleinerer Wert = mehr Details, aber größere Datei.",
+                        "Kleinerer Wert = mehr Facetten an kleinen Radien, größere Datei.\n"
+                        "Der Abstand zur echten Oberfläche überschreitet nie die Genauigkeit.",
         "hint_positions": "Behält die XY-Position auf dem Druckbett bei.\n⚠️ Die Z-Position wird immer neu berechnet, "
                             "damit das Objekt nicht unter das Druckbett fällt.",
         "no_external_actions": "Es wurden noch keine benutzerdefinierten Befehle hinzugefügt.",
@@ -2093,7 +2093,7 @@ def ask_user_options(current_slicer, current_linear, current_angular, ignore_tra
     lbl_lin.setToolTip(tr("hint_linear"))
     spin_lin = QtGui.QDoubleSpinBox()
     spin_lin.setToolTip(tr("hint_linear"))
-    spin_lin.setRange(0.01, 10.0)
+    spin_lin.setRange(OPTIMIZE_MIN_LINEAR, OPTIMIZE_MAX_LINEAR)
     spin_lin.setSingleStep(0.01)
     spin_lin.setDecimals(2)
     spin_lin.setMaximumWidth(80)
@@ -2109,7 +2109,7 @@ def ask_user_options(current_slicer, current_linear, current_angular, ignore_tra
     lbl_ang.setToolTip(tr("hint_angular"))
     spin_ang = QtGui.QDoubleSpinBox()
     spin_ang.setToolTip(tr("hint_angular"))
-    spin_ang.setRange(0.01, 90.0)
+    spin_ang.setRange(OPTIMIZE_MIN_ANGULAR_DEGREES, math.degrees(OPTIMIZE_MAX_ANGULAR))
     spin_ang.setSingleStep(0.01)
     spin_ang.setDecimals(2)
     spin_ang.setMaximumWidth(80)
@@ -2727,10 +2727,14 @@ ESTIMATE_REBUILD_FACTOR = 2.0
 # mesurée entre les derniers essais)
 ESTIMATE_CURVATURE = 0.5
 MAX_ANGULAR_DEFLECTION = 1.0   # radians
-# « Optimiser la finesse » : jamais plus fin que ces planchers (en dessous,
-# l'impression ne change plus : buse de 0,4 mm, couches de 0,1 à 0,2 mm)
-OPTIMIZE_MIN_LINEAR = 0.01                    # mm
-OPTIMIZE_MIN_ANGULAR = math.radians(2.0)
+# Réglages les plus fins permis (champs de la fenêtre, « Optimiser la
+# finesse ») : en dessous, l'impression ne change plus (buse de 0,4 mm,
+# couches de 0,1 à 0,2 mm), seuls le fichier et le temps grossissent.
+# L'écart au vrai volume ne dépasse jamais la précision, quel que soit
+# l'angle : l'angle n'affine que les petits rayons, déjà bien au-delà
+OPTIMIZE_MIN_LINEAR = 0.02                    # mm
+OPTIMIZE_MIN_ANGULAR_DEGREES = 3.0
+OPTIMIZE_MIN_ANGULAR = math.radians(OPTIMIZE_MIN_ANGULAR_DEGREES)
 OPTIMIZE_MAX_LINEAR = 10.0                    # limites des champs de la fenêtre
 OPTIMIZE_MAX_ANGULAR = math.radians(90.0)
 DEFAULT_TARGET_EXPORT_SECONDS = 20
