@@ -992,7 +992,7 @@ def cfgini_fill_dialog(parent, command, title=None, test_fn=None):
     refresh()
     if fields:
         fields[0][2].setFocus()
-    if dlg.exec_() == QtGui.QDialog.Accepted:
+    if dlg.exec() == QtGui.QDialog.Accepted:
         return result()
     return None
 

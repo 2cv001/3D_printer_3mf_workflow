@@ -34,7 +34,7 @@ __Name__ = "3D_Printer_3mf_workflow"
 __Comment__ = "FreeCAD macro exporting smooth 3MF files and preserving all slicer print settings, with automatic workflow to your preferred slicer."
 __Author__ = "2cv001"
 __Title__ = "Macro 3D Printer 3mf workflow"
-__Date__ = "2026/12/01 22:18"  # YYYY/MM/DD
+__Date__ = "2026/12/02 07:21"  # YYYY/MM/DD
 __Version__ = __Date__
 __Icon__ = "https://wiki.freecad.org/images/3/32/Macro_3D_Printer_3mf_Workflow.png"
 __Wiki__ = "https://wiki.freecad.org/Macro_3D_Printer_3mf_Workflow"
@@ -2110,7 +2110,7 @@ def ask_user_options(current_slicer, current_linear, current_angular, ignore_tra
     spin_ang = QtGui.QDoubleSpinBox()
     spin_ang.setToolTip(tr("hint_angular"))
     spin_ang.setRange(OPTIMIZE_MIN_ANGULAR_DEGREES, math.degrees(OPTIMIZE_MAX_ANGULAR))
-    spin_ang.setSingleStep(0.01)
+    spin_ang.setSingleStep(0.1)
     spin_ang.setDecimals(2)
     spin_ang.setMaximumWidth(80)
     try:
@@ -2717,6 +2717,9 @@ TRIAL_FORECAST_FIRST_POWER = 2.0
 # prévu à cette part du plafond, s'il affine d'au moins ce facteur
 TRIAL_FILL = 0.7
 TRIAL_MIN_STEP = 1.5
+# 2e essai d'une loi, fait même si la durée prévue dépasse le temps restant :
+# réglage au moins ce facteur plus fin que le 1er
+SECOND_TRIAL_STEP = 2.0
 # Loi mesurée par un seul essai (les suivants auraient été trop lourds) :
 # puissance prudente pour l'extrapolation
 SINGLE_TRIAL_POWER = 2.0
@@ -2880,6 +2883,14 @@ def _variable_seconds(n_triangles):
             * max(1.0, n_triangles / TRIANGLES_REFERENCE) ** TRIANGLES_COST_GROWTH)
 
 
+def _triangles_for_seconds(seconds):
+    """Inverse de _variable_seconds : triangles maillés en ce temps (sphère de référence)."""
+    reference_seconds = TRIANGLES_REFERENCE * SECONDS_PER_TRIANGLE
+    if seconds <= reference_seconds:
+        return seconds / SECONDS_PER_TRIANGLE
+    return TRIANGLES_REFERENCE * (seconds / reference_seconds) ** (1 / (1 + TRIANGLES_COST_GROWTH))
+
+
 def _speed_ratio(n_triangles, seconds):
     """Lenteur d'un objet par rapport à la sphère de référence, d'après un maillage."""
     return min(max(seconds / max(_variable_seconds(n_triangles), 1e-9),
@@ -2919,8 +2930,8 @@ def _fit_law(shape, values, mesh_args, deadline, first=None, ceiling=None, sampl
         args = mesh_args(v)
         if args in seen or (first is not None and v >= first[0]):
             continue   # réglage plafonné ou au plancher : même maillage
-        if last_seconds > ESTIMATE_MAX_TRIAL_SECONDS:
-            break      # déjà lourd : on s'arrête là
+        if last_seconds > ESTIMATE_MAX_TRIAL_SECONDS and len(trials) >= 2:
+            break      # déjà lourd, et la loi a ses deux essais : on s'arrête là
         if trials:
             # Prévision de l'essai suivant, prudente car la puissance croît
             # quand on affine ; durée à la vitesse mesurée sur l'essai précédent
@@ -2928,16 +2939,30 @@ def _fit_law(shape, values, mesh_args, deadline, first=None, ceiling=None, sampl
             if len(trials) >= 2:
                 power = min(max(_power(trials[-2], trials[-1]), 1.0) * TRIAL_FORECAST_MARGIN, 3.0)
             (v_last, n_last) = trials[-1]
+            speed = _speed_ratio(n_last, last_seconds)
             n_next = n_last * (v_last / v) ** power
-            if n_next > ESTIMATE_MAX_TRIAL_FACETS:
-                # Trop lourd : essai intermédiaire juste sous le plafond (sans
-                # 2e essai, la loi serait une extrapolation à l'aveugle)
-                n_next = ESTIMATE_MAX_TRIAL_FACETS * TRIAL_FILL
-                v = v_last * (n_last / n_next) ** (1 / power)
+            # Trop lourd (triangles, ou durée au-delà du temps restant) : essai
+            # intermédiaire juste sous la limite
+            n_fit = min(ESTIMATE_MAX_TRIAL_FACETS,
+                        _triangles_for_seconds(max(deadline - time.perf_counter(), 0.0) / speed))
+            forced = False
+            if n_next > n_fit:
+                n_fit *= TRIAL_FILL
+                v = v_last * (n_last / n_fit) ** (1 / power) if n_fit > n_last else math.inf
+                if (len(trials) == 1 and v > v_last / SECOND_TRIAL_STEP
+                        and (stop is None or time.perf_counter() < stop["deadline"])):
+                    # Sans 2e essai, la loi serait extrapolée à l'aveugle : un
+                    # premier essai lent par à-coup (processeur qui sort de
+                    # veille, FreeCAD occupé) donnait des heures au lieu d'une
+                    # seconde. Le 2e essai se fait donc malgré la prévision de
+                    # durée (abandonné s'il dépasse la limite ferme)
+                    v, forced = v_last / SECOND_TRIAL_STEP, True
                 args = mesh_args(v)
-                if v > v_last / TRIAL_MIN_STEP or args in seen:
+                n_next = n_last * (v_last / v) ** power
+                if (v > v_last / TRIAL_MIN_STEP or args in seen
+                        or n_next > ESTIMATE_MAX_TRIAL_FACETS):
                     break
-            seconds_next = _speed_ratio(n_last, last_seconds) * _variable_seconds(n_next)
+            seconds_next = 0.0 if forced else speed * _variable_seconds(n_next)
         elif ceiling is not None:
             n_next, seconds_next = ceiling
         else:
