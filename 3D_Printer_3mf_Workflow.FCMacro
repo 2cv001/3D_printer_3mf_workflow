@@ -346,6 +346,7 @@ TRANSLATIONS = {
         "dependency_ok": "OK",
         "dependency_download_success": "La macro a été téléchargée dans :",
         "dependency_download_error": "Impossible de télécharger la macro :",
+        "dependency_run_again": "Cliquez à nouveau sur le bouton ⚙️ pour la lancer.",
 
 
     },
@@ -537,6 +538,7 @@ TRANSLATIONS = {
         "dependency_ok": "OK",
         "dependency_download_success": "The macro has been downloaded to:",
         "dependency_download_error": "Unable to download the macro:",
+        "dependency_run_again": "Click the ⚙️ button again to run it.",
 
 
     },
@@ -721,6 +723,7 @@ TRANSLATIONS = {
         "dependency_ok": "OK",
         "dependency_download_success": "Das Makro wurde heruntergeladen nach:",
         "dependency_download_error": "Das Makro konnte nicht heruntergeladen werden:",
+        "dependency_run_again": "Klicken Sie erneut auf die Schaltfläche ⚙️, um es zu starten.",
 
         }
 }
@@ -1235,7 +1238,9 @@ def run_macro_if_exists(filename, download_url, raw_url, extra_globals=None):
 
     label.linkActivated.connect(on_link_clicked)
 
-    # --- 5) Téléchargement automatique + exécution ---
+    # --- 5) Téléchargement automatique, sans exécution ---
+    # Le fichier téléchargé n'est pas lancé dans la foulée : il le sera au
+    # prochain clic sur ⚙️, comme une macro installée par l'utilisateur.
     def auto_download():
         dest = os.path.join(current_dir, filename)
         try:
@@ -1244,11 +1249,10 @@ def run_macro_if_exists(filename, download_url, raw_url, extra_globals=None):
             QtGui.QMessageBox.information(
                 dialog,
                 tr("info_title"),
-                f"{tr('dependency_download_success')}\n{dest}\n\n→ {tr('dependency_auto_download')}"
+                f"{tr('dependency_download_success')}\n{dest}\n\n{tr('dependency_run_again')}"
             )
 
             dialog.accept()
-            execute_macro(dest)
 
         except Exception as e:
             QtGui.QMessageBox.warning(
