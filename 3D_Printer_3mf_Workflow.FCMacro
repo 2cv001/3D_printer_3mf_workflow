@@ -34,7 +34,7 @@ __Name__ = "3D_Printer_3mf_workflow"
 __Comment__ = "FreeCAD macro exporting smooth 3MF files and preserving all slicer print settings, with automatic workflow to your preferred slicer."
 __Author__ = "2cv001"
 __Title__ = "Macro 3D Printer 3mf workflow"
-__Date__ = "2026/12/02 07:21"  # YYYY/MM/DD
+__Date__ = "2026/12/04 18:29"  # YYYY/MM/DD
 __Version__ = __Date__
 __Icon__ = "https://wiki.freecad.org/images/3/32/Macro_3D_Printer_3mf_Workflow.png"
 __Wiki__ = "https://wiki.freecad.org/Macro_3D_Printer_3mf_Workflow"
@@ -2674,12 +2674,38 @@ def entries_contain_real_mesh(entries):
 # ------------------------------------------------------------
 # Maillage de la sélection, sans passer par un fichier
 # ------------------------------------------------------------
+def global_placement(obj):
+    """Placement de obj dans le repère du document (groupes, Part et Body
+    compris). Passe par getGlobalPlacementOf quand il existe :
+    getGlobalPlacement est obsolète depuis FreeCAD 26.3."""
+    get_of = getattr(FreeCAD.GeoFeature, "getGlobalPlacementOf", None)
+    if get_of is None:
+        return obj.getGlobalPlacement()
+    path = [obj]
+    while True:
+        parent = None
+        for getter in ("getParentGroup", "getParentGeoFeatureGroup"):
+            try:
+                parent = getattr(path[0], getter)()
+            except Exception:
+                parent = None
+            if parent is not None:
+                break
+        if parent is None or parent in path:
+            break
+        path.insert(0, parent)
+    try:
+        return get_of(obj, path[0], "".join(o.Name + "." for o in path[1:]))
+    except Exception:
+        return obj.getGlobalPlacement()
+
+
 def global_shape(obj):
     """Copie de la forme de `obj`, placée dans le repère global (App::Part compris)."""
     shape = obj.Shape.copy()
     try:
         # Placement des conteneurs parents (App::Part...), en plus de celui de l'objet
-        parent = obj.getGlobalPlacement().multiply(obj.Placement.inverse())
+        parent = global_placement(obj).multiply(obj.Placement.inverse())
         shape.Placement = parent.multiply(shape.Placement)
     except Exception:
         pass
