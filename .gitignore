@@ -3,3 +3,5 @@
 __pycache__/
 # Tests: kept locally only, never published
 tests/
+# Icons and publication material: kept locally only, never published
+icons et elements de publication/
