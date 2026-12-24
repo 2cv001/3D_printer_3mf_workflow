@@ -2,6 +2,8 @@
 
 FreeCAD macro exporting smooth 3MF files and preserving all slicer print settings, with automatic workflow to your preferred slicer.
 
+This macro replaces [3D Printer Workflow](https://wiki.freecad.org/Macro_3D_Printer_Workflow).
+
 Documentation on the FreeCAD wiki: [Macro 3D Printer 3mf Workflow](https://wiki.freecad.org/Macro_3D_Printer_3mf_Workflow)
 
 ## Purpose
