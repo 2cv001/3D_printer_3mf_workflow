@@ -1214,15 +1214,13 @@ def show_extra_commands_dialog(parent=None, path=None):
     table.horizontalHeaderItem(3).setToolTip(tr("hint_default"))
     table.horizontalHeaderItem(4).setToolTip(tr("hint_before"))
 
+    # Toutes les colonnes redimensionnables à la souris (largeurs de départ :
+    # voir fit_columns)
     header = table.horizontalHeader()
-    header.setResizeMode(0, QtGui.QHeaderView.Stretch)  # Commande = flexible
-    header.setResizeMode(1, QtGui.QHeaderView.Interactive)  # Label redimensionnable
-    header.setResizeMode(2, QtGui.QHeaderView.ResizeToContents)
-    header.setResizeMode(3, QtGui.QHeaderView.ResizeToContents)
-    header.setResizeMode(4, QtGui.QHeaderView.ResizeToContents)
+    header.setSectionResizeMode(QtGui.QHeaderView.Interactive)
 
     # Permettre de redimensionner la hauteur des lignes
-    table.verticalHeader().setResizeMode(QtGui.QHeaderView.Interactive)
+    table.verticalHeader().setSectionResizeMode(QtGui.QHeaderView.Interactive)
 
     # Rappel de la vérification quand on coche « Avant l'export » (définie plus bas)
     hooks = {"check": lambda: None}
@@ -1263,6 +1261,18 @@ def show_extra_commands_dialog(parent=None, path=None):
     # Agrandir la colonne Label (colonne 1)
     table.setColumnWidth(1, table.columnWidth(1) * 2)
     layout.addWidget(table)
+
+    def fit_columns():
+        """Largeurs de départ : délai et cases au plus juste, la commande
+        prend la place restante."""
+        for col in (2, 3, 4):
+            table.resizeColumnToContents(col)
+        others = sum(table.columnWidth(col) for col in range(1, 5))
+        table.setColumnWidth(0, max(200, table.viewport().width() - others))
+        table.resizeRowsToContents()
+
+    # Une fois la fenêtre affichée : la largeur du tableau est alors connue
+    QtCore.QTimer.singleShot(0, fit_columns)
 
     # Boutons Ajouter un modèle / Ajouter sans modèle / Supprimer
     btn_add = QtGui.QPushButton(tr("btn_add"))
